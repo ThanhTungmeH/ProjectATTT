@@ -1,0 +1,43 @@
+version: '3.8'
+
+services:
+  # CƠ SỞ DỮ LIỆU POSTGRESQL (LƯU TRỮ LỊCH SỬ LÃI SUẤT & NHẬT KÝ TẤN CÔNG)
+  postgres:
+    image: postgres:16-alpine
+    container_name: attt-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: fintech_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d fintech_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # BỘ NHỚ ĐỆM REDIS (LƯU VẾT NONCE VÉ 1 LẦN & TOKEN BLACKLIST)
+  redis:
+    image: redis:7-alpine
+    container_name: attt-redis
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
