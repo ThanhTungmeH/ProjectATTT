@@ -9,7 +9,7 @@ graph TD
     end
 
     subgraph Data Producer
-        PythonFetcher["Python Fetcher Agent\n- Canonical JSON\n- HMAC-SHA256\n- Nonce (UUIDv4)\n- Unix Timestamp"]
+        PythonFetcher["Python Fetcher Agent\n- Canonical JSON\n- ECDSA (P-256 + SHA-256)\n- Nonce (UUIDv4)\n- Unix Timestamp"]
     end
 
     subgraph Adversary / Pen-Test
@@ -18,7 +18,7 @@ graph TD
 
     subgraph Core Defense Backend
         NestAPI["NestJS Backend API (Port 3001)"]
-        SecMiddleware["Security Interceptor / Guard\n1. Timestamp Window (<= 30s)\n2. Redis Nonce Check (Single Use)\n3. HMAC-SHA256 Recalculation"]
+        SecMiddleware["Security Interceptor / Guard\n1. Timestamp Window (<= 30s)\n2. Redis Nonce Check (Single Use)\n3. ECDSA P-256 Signature Verify"]
         Redis["Redis (Port 6379)\n- Nonce Cache (TTL=30s)\n- JWT Blacklist"]
         DB["In-Memory / Database Store\n- Interbank Rate History\n- Security Event Audit Logs"]
         Gateway["WebSocket / SSE Gateway\n- Real-time Alert Dispatcher"]
@@ -45,12 +45,12 @@ graph TD
 
 ## 2. Các lớp phòng thủ (Defense in Depth)
 
-### 2.1. Chống Thao túng dữ liệu (Data Tampering) bằng HMAC-SHA256
-- **Khóa bí mật:** `SECRET_KEY` được chia sẻ an toàn giữa Python Fetcher và NestJS Backend qua biến môi trường.
-- **Chuẩn hóa dữ liệu (Canonical JSON):** Các key được sắp xếp theo thứ tự từ điển (`sort_keys=True`), loại bỏ ký tự trắng dư thừa để đảm bảo tính toán băm đồng nhất ở cả 2 ngôn ngữ.
+### 2.1. Chống Thao túng dữ liệu (Data Tampering) bằng ECDSA (SECP256R1 / P-256 + SHA-256)
+- **Cặp khóa bất đối xứng:** Python Fetcher giữ **ECDSA Private Key** (`ecdsa_private_key.pem`) để ký gói tin; NestJS Backend chỉ giữ **ECDSA Public Key** (`ecdsa_public_key.pem`) để xác minh.
+- **Chuẩn hóa dữ liệu (Canonical JSON):** Các key được sắp xếp theo thứ tự từ điển (`sort_keys=True`), loại bỏ ký tự trắng dư thừa để đảm bảo tính toán đồng nhất ở cả 2 ngôn ngữ.
 - **Dữ liệu ký (Signature Message):**
   $$\text{Message} = \text{Timestamp} + ":" + \text{Nonce} + ":" + \text{CanonicalBody}$$
-- **Kiểm định:** Khi NestJS nhận gói tin, nó trích xuất `x-signature`, tính lại mã băm với `SECRET_KEY` và so sánh an toàn bằng so sánh độ dài cố định (`crypto.timingSafeEqual`) để chống Timing Attacks.
+- **Kiểm định:** Khi NestJS nhận gói tin, nó trích xuất `x-signature` (Base64 DER) và xác minh chữ ký bằng Public Key (`crypto.createVerify('SHA256')`). Sai lệch dù chỉ 1 bit sẽ bị từ chối với HTTP 401.
 
 ### 2.2. Chống Tấn công Phát lại (Replay Attack) bằng Timestamp + Nonce + Redis
 - **Bước 1 (Timestamp Validation):**

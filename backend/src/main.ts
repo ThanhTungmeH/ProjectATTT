@@ -1,20 +1,22 @@
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
-import { Logger } from '@nestjs/common';
 import { AppModule } from './app.module.js';
+import { CustomLogger } from './logger/custom.logger.js';
 
 async function bootstrap() {
-  const logger = new Logger('FintechBackend');
-  const app = await NestFactory.create(AppModule);
+  const customLogger = new CustomLogger();
+  const app = await NestFactory.create(AppModule, {
+    logger: customLogger,
+  });
 
   // Cấu hình cookie-parser để xử lý HttpOnly Cookie cho JWT
   app.use(cookieParser());
 
-  // Cấu hình CORS an toàn hỗ trợ credentials cho Next.js Frontend
+  // Cấu hình CORS linh hoạt hỗ trợ truy cập qua IP mạng LAN (Wi-Fi) và credentials
   app.enableCors({
-    origin: ['http://localhost:3000', 'http://127.0.0.1:3000'],
+    origin: true,
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',
       'Authorization',
@@ -22,18 +24,18 @@ async function bootstrap() {
       'x-timestamp',
       'x-nonce',
       'x-enforce-security',
+      'x-channel',
     ],
   });
 
-  const port = process.env.PORT ?? 3001;
-  await app.listen(port);
+  const port = parseInt(process.env.PORT ?? '3001', 10);
+  // Lắng nghe trên 0.0.0.0 để tiếp nhận kết nối từ các máy tính khác trong mạng Wi-Fi/LAN
+  await app.listen(port, '0.0.0.0');
 
-  logger.log(`=======================================================`);
-  logger.log(`🚀 FINTECH SECURITY BACKEND ĐANG CHẠY TẠI CỔNG: ${port}`);
-  logger.log(`📡 URL API: http://localhost:${port}`);
-  logger.log(`🛡️  Endpoint Sync: POST http://localhost:${port}/api/rates/sync`);
-  logger.log(`🔐 Endpoint Auth: POST http://localhost:${port}/api/auth/login`);
-  logger.log(`=======================================================`);
+  customLogger.log(
+    `FINTECH ACTIVE DEFENSE BACKEND ĐANG KHỞI CHẠY TẠI: 0.0.0.0:${port} | Sẵn sàng nhận kết nối từ IP mạng LAN`,
+    'BOOTSTRAP',
+  );
 }
 
 await bootstrap();

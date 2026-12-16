@@ -9,6 +9,8 @@ import {
 import { SecurityService } from './security.service.js';
 import { AlertGateway } from '../gateway/alert.gateway.js';
 import { DatabaseService } from '../database/database.service.js';
+import { MailService } from '../mail/mail.service.js';
+import { sanitizePayload } from './sanitize.util.js';
 
 @Injectable()
 export class SecurityGuard implements CanActivate {
@@ -21,6 +23,7 @@ export class SecurityGuard implements CanActivate {
     private readonly securityService: SecurityService,
     private readonly alertGateway: AlertGateway,
     private readonly databaseService: DatabaseService,
+    private readonly mailService: MailService,
   ) {}
 
   static setSecurityEnforced(status: boolean) {
@@ -50,7 +53,7 @@ export class SecurityGuard implements CanActivate {
     // ========================================================
     if (!enforce) {
       this.logger.warn(
-        `[PHASE 1 - VULNERABLE MODE] Đang nhận gói tin đồng bộ ở chế độ KHÔNG KIỂM TRA BẢO MẬT. Chấp nhận toàn bộ dữ liệu.`,
+        `[PHASE 1 - VULNERABLE MODE] Đang nhận gói tin đồng bộ ở chế độ KHÔNG KIỂM TRA BẢO MẬT. Chấp nhận toàn bộ dữ liệu thô.`,
       );
       return true;
     }
@@ -59,7 +62,30 @@ export class SecurityGuard implements CanActivate {
     // GIAI ĐOẠN 3: LÁ CHẮN BẢO VỆ CHIỀU SÂU (BLUE TEAM DEFENSE)
     // ========================================================
 
-    // 1. Chốt chặn 1: Kiểm tra Timestamp (Cửa sổ 30 giây)
+    // Chốt chặn 0: Kiểm tra phát hiện Stored XSS trong Payload
+    const rawBodyStr = JSON.stringify(body || {});
+    if (/<script|javascript:|onerror=|onload=/i.test(rawBodyStr)) {
+      const alert = {
+        id: `alt_${Date.now()}_${Math.random().toString(36).substring(7)}`,
+        type: 'STORED_XSS_ATTEMPT' as const,
+        severity: 'CRITICAL' as const,
+        message: `PHÁT HIỆN TẤN CÔNG STORED XSS! Payload chứa mã script độc hại cố tình tiêm nhiễm vào cơ sở dữ liệu / log.`,
+        details: {
+          clientIp: request.ip,
+          snippet: rawBodyStr.substring(0, 180),
+        },
+        timestamp: new Date().toISOString(),
+      };
+
+      await this.databaseService.saveAlert(alert);
+      this.alertGateway.broadcastSecurityAlert(alert);
+      await this.mailService.sendSecurityAlert(alert);
+
+      // Tự động làm sạch dữ liệu trước khi xử lý tiếp
+      request.body = sanitizePayload(body);
+    }
+
+    // Chốt chặn 1: Kiểm tra Timestamp (Cửa sổ 30 giây)
     const tsCheck = this.securityService.verifyTimestamp(timestampHeader, 30);
     if (!tsCheck.valid) {
       const alert = {
@@ -78,6 +104,8 @@ export class SecurityGuard implements CanActivate {
 
       await this.databaseService.saveAlert(alert);
       this.alertGateway.broadcastSecurityAlert(alert);
+      await this.mailService.sendSecurityAlert(alert);
+
       throw new HttpException(
         {
           statusCode: HttpStatus.FORBIDDEN,
@@ -89,7 +117,7 @@ export class SecurityGuard implements CanActivate {
       );
     }
 
-    // 2. Chốt chặn 2: Kiểm tra Nonce qua Redis (Chống Replay Attack)
+    // Chốt chặn 2: Kiểm tra Nonce qua Redis (Chống Replay Attack)
     const nonceCheck = await this.securityService.verifyNonce(nonceHeader, 30);
     if (!nonceCheck.valid) {
       const alert = {
@@ -107,6 +135,8 @@ export class SecurityGuard implements CanActivate {
 
       await this.databaseService.saveAlert(alert);
       this.alertGateway.broadcastSecurityAlert(alert);
+      await this.mailService.sendSecurityAlert(alert);
+
       throw new HttpException(
         {
           statusCode: HttpStatus.FORBIDDEN,
@@ -118,30 +148,33 @@ export class SecurityGuard implements CanActivate {
       );
     }
 
-    // 3. Chốt chặn 3: Kiểm tra Chữ ký HMAC-SHA256 (Chống Data Tampering)
+    // Chốt chặn 3: Kiểm tra Chữ ký số bất đối xứng ECDSA (Chống Data Tampering)
     if (!signatureHeader) {
       const alert = {
         id: `alt_${Date.now()}_${Math.random().toString(36).substring(7)}`,
         type: 'UNAUTHORIZED' as const,
         severity: 'HIGH' as const,
-        message: 'Gói tin thiếu header chữ ký x-signature!',
+        message: 'Gói tin thiếu header chữ ký số x-signature!',
         details: { clientIp: request.ip },
         timestamp: new Date().toISOString(),
       };
       await this.databaseService.saveAlert(alert);
       this.alertGateway.broadcastSecurityAlert(alert);
+      await this.mailService.sendSecurityAlert(alert);
+
       throw new HttpException(
         {
           statusCode: HttpStatus.UNAUTHORIZED,
           error: 'Missing Signature',
-          message: 'Header x-signature là bắt buộc ở chế độ bảo mật.',
+          code: 'MISSING_SIGNATURE',
+          message: 'Header x-signature là bắt buộc ở chế độ bảo mật (Phase 3).',
         },
         HttpStatus.UNAUTHORIZED,
       );
     }
 
     const canonicalBody = this.securityService.canonicalize(body);
-    const sigCheck = this.securityService.verifySignature(
+    const sigCheck = this.securityService.verifyEcdsaSignature(
       signatureHeader,
       timestampHeader,
       nonceHeader,
@@ -153,10 +186,10 @@ export class SecurityGuard implements CanActivate {
         id: `alt_${Date.now()}_${Math.random().toString(36).substring(7)}`,
         type: 'TAMPERING' as const,
         severity: 'CRITICAL' as const,
-        message: `TẤN CÔNG THAO TÚNG DỮ LIỆU (DATA TAMPERING / MITM) BỊ CHẶN ĐỨNG! Chữ ký HMAC không hợp lệ.`,
+        message: `TẤN CÔNG THAO TÚNG DỮ LIỆU (DATA TAMPERING / MITM) BỊ CHẶN ĐỨNG! Chữ ký số ECDSA không hợp lệ.`,
         details: {
           receivedSignature: signatureHeader,
-          expectedSignature: sigCheck.expectedSignature,
+          errorDetails: sigCheck.error,
           canonicalBodySnippet: canonicalBody.substring(0, 150) + '...',
           clientIp: request.ip,
         },
@@ -165,18 +198,20 @@ export class SecurityGuard implements CanActivate {
 
       await this.databaseService.saveAlert(alert);
       this.alertGateway.broadcastSecurityAlert(alert);
+      await this.mailService.sendSecurityAlert(alert);
+
       throw new HttpException(
         {
           statusCode: HttpStatus.UNAUTHORIZED,
           error: 'Security Gate Check Failed',
-          code: 'HMAC_SIGNATURE_MISMATCH',
-          message: 'Dữ liệu đã bị can thiệp sửa đổi trên đường truyền (HMAC Verification Failed).',
+          code: 'ECDSA_SIGNATURE_MISMATCH',
+          message: 'Dữ liệu đã bị can thiệp sửa đổi trên đường truyền (ECDSA Verification Failed).',
         },
         HttpStatus.UNAUTHORIZED,
       );
     }
 
-    this.logger.log(`[SECURITY PASSED] Gói tin hợp lệ. HMAC, Timestamp & Nonce đều đã được xác thực an toàn.`);
+    this.logger.log(`[SECURITY PASSED] Gói tin hợp lệ. Chữ ký ECDSA, Timestamp & Nonce đều đã được xác thực.`);
     return true;
   }
 }

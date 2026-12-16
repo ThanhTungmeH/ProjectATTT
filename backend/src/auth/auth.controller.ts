@@ -2,6 +2,7 @@ import {
   Controller,
   Post,
   Get,
+  Patch,
   Body,
   Req,
   Res,
@@ -25,7 +26,7 @@ export class AuthController {
   ) {
     const result = this.authService.login(body.username, body.password);
 
-    // Lưu JWT trong HttpOnly Cookie để chống tấn công XSS
+    // Lưu JWT trong HttpOnly Cookie để chống tấn công XSS đánh cắp phiên
     res.cookie('admin_jwt', result.token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
@@ -38,6 +39,7 @@ export class AuthController {
       success: true,
       message: 'Đăng nhập thành công (Token được bảo vệ trong HttpOnly Cookie).',
       user: result.user,
+      token: result.token, // Cung cấp token để hỗ trợ cả Authorization Header nếu cần test mitmproxy
     };
   }
 
@@ -75,5 +77,16 @@ export class AuthController {
       success: true,
       user: req.user,
     };
+  }
+
+  /**
+   * Endpoint cập nhật thông tin tài khoản:
+   * Điểm phơi bày và kiểm thử lỗ hổng BOLA (sửa user khác) / BFLA (sửa role).
+   */
+  @Patch('profile')
+  @UseGuards(AuthGuard)
+  async updateProfile(@Req() req: any, @Body() body: any) {
+    const result = await this.authService.updateProfile(req.user, body);
+    return result;
   }
 }

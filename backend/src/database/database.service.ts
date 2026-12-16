@@ -6,6 +6,7 @@ export interface RateItem {
   code: string;
   term: string;
   rate: number;
+  volume?: number;
   unit: string;
 }
 
@@ -87,8 +88,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         code VARCHAR(16) NOT NULL,
         term VARCHAR(128) NOT NULL,
         rate NUMERIC(6, 2) NOT NULL,
+        volume NUMERIC(14, 2) DEFAULT 0,
         unit VARCHAR(32) NOT NULL
       );
+
+      ALTER TABLE rate_items ADD COLUMN IF NOT EXISTS volume NUMERIC(14, 2) DEFAULT 0;
 
       CREATE TABLE IF NOT EXISTS security_alerts (
         id VARCHAR(64) PRIMARY KEY,
@@ -128,9 +132,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         // 2. Chèn từng chỉ số kỳ hạn vào rate_items
         for (const item of record.rates) {
           await client.query(
-            `INSERT INTO rate_items (sync_record_id, code, term, rate, unit)
-             VALUES ($1, $2, $3, $4, $5)`,
-            [record.id, item.code, item.term, item.rate, item.unit],
+            `INSERT INTO rate_items (sync_record_id, code, term, rate, volume, unit)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [record.id, item.code, item.term, item.rate, item.volume ?? 0, item.unit],
           );
         }
 
@@ -166,7 +170,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         const records: SyncRecord[] = [];
         for (const row of res.rows) {
           const itemsRes = await this.pool.query(
-            `SELECT code, term, rate::float, unit
+            `SELECT code, term, rate::float, COALESCE(volume, 0)::float as volume, unit
              FROM rate_items
              WHERE sync_record_id = $1
              ORDER BY id ASC`,

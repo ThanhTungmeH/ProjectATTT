@@ -7,6 +7,7 @@ import { GatewayModule } from './gateway/gateway.module.js';
 import { SecurityModule } from './security/security.module.js';
 import { RatesModule } from './rates/rates.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { MailModule } from './mail/mail.module.js';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { AuthModule } from './auth/auth.module.js';
     SecurityModule,
     RatesModule,
     AuthModule,
+    MailModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -10,6 +10,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   // Fallback bộ nhớ tạm (In-memory fallback) nếu Docker/Redis chưa bật
   // giúp quá trình phát triển & demo không bao giờ bị crash
   private fallbackMemoryMap = new Map<string, { value: string; expiresAt: number }>();
+  private fallbackRateLimitMap = new Map<string, { count: number; expiresAt: number }>();
 
   async onModuleInit() {
     const host = process.env.REDIS_HOST || 'localhost';
@@ -90,6 +91,39 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Tăng bộ đếm Rate Limit cho IP/Endpoint với TTL
+   * @returns số lượng request hiện tại trong cửa sổ
+   */
+  async incrementRateLimit(key: string, windowSeconds = 10): Promise<number> {
+    if (this.isConnected && this.client) {
+      try {
+        const count = await this.client.incr(key);
+        if (count === 1) {
+          await this.client.expire(key, windowSeconds);
+        }
+        return count;
+      } catch (err: any) {
+        this.logger.error(`[Redis Error] Lỗi khi thực hiện rate limit incr: ${err.message}`);
+      }
+    }
+
+    // Fallback: In-memory counter
+    const now = Date.now();
+    const entry = this.fallbackRateLimitMap.get(key);
+
+    if (!entry || entry.expiresAt <= now) {
+      this.fallbackRateLimitMap.set(key, {
+        count: 1,
+        expiresAt: now + windowSeconds * 1000,
+      });
+      return 1;
+    }
+
+    entry.count += 1;
+    return entry.count;
+  }
+
+  /**
    * Đưa Token ID (JTI) vào Blacklist khi Admin Logout
    */
   async blacklistToken(tokenOrJti: string, ttlSeconds = 86400): Promise<void> {
@@ -137,6 +171,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     for (const [key, item] of this.fallbackMemoryMap.entries()) {
       if (item.expiresAt <= now) {
         this.fallbackMemoryMap.delete(key);
+      }
+    }
+    for (const [key, item] of this.fallbackRateLimitMap.entries()) {
+      if (item.expiresAt <= now) {
+        this.fallbackRateLimitMap.delete(key);
       }
     }
   }

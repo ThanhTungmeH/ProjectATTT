@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # CƠ SỞ DỮ LIỆU POSTGRESQL (LƯU TRỮ LỊCH SỬ LÃI SUẤT & NHẬT KÝ TẤN CÔNG)
   postgres:
@@ -20,7 +18,7 @@ services:
       timeout: 3s
       retries: 5
 
-  # BỘ NHỚ ĐỆM REDIS (LƯU VẾT NONCE VÉ 1 LẦN & TOKEN BLACKLIST)
+  # BỘ NHỚ ĐỆM REDIS (LƯU VẾT NONCE VÉ 1 LẦN & RATE LIMITING & TOKEN BLACKLIST)
   redis:
     image: redis:7-alpine
     container_name: attt-redis
@@ -35,6 +33,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  # HỆ THỐNG MÁY CHỦ EMAIL SMTP (MAILPIT ĐỂ DEMO VÀ XEM HỘP THƯ BÁO ĐỘNG TRỰC QUAN QUA WEB)
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: attt-mailpit
+    restart: always
+    ports:
+      - "1025:1025" # Cổng SMTP server tiếp nhận mail từ Backend
+      - "8025:8025" # Giao diện Webmail xem hộp thư đến tại http://localhost:8025
 
 volumes:
   postgres_data:

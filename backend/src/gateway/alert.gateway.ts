@@ -9,7 +9,14 @@ import { Server, Socket } from 'socket.io';
 
 export interface SecurityAlertPayload {
   id: string;
-  type: 'TAMPERING' | 'REPLAY_ATTACK' | 'TIMESTAMP_EXPIRED' | 'UNAUTHORIZED';
+  type:
+    | 'TAMPERING'
+    | 'REPLAY_ATTACK'
+    | 'TIMESTAMP_EXPIRED'
+    | 'UNAUTHORIZED'
+    | 'L7_DOS_ATTACK'
+    | 'STORED_XSS_ATTEMPT'
+    | 'BOLA_BFLA_ESCALATION';
   severity: 'HIGH' | 'CRITICAL' | 'MEDIUM';
   message: string;
   details: any;
@@ -50,7 +57,7 @@ export class AlertGateway implements OnGatewayConnection, OnGatewayDisconnect {
    */
   broadcastRateUpdate(data: any) {
     if (this.server) {
-      this.server.emit('rate_updated', data);
+      this.server.emit('rates_updated', data);
     }
   }
 }

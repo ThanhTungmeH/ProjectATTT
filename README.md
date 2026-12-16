@@ -1,215 +1,146 @@
-# 🛡️ DỰ ÁN NGHIÊN CỨU BẢO MẬT ĐỒNG BỘ DỮ LIỆU TÀI CHÍNH
-## PHÒNG CHỐNG TẤN CÔNG MAN-IN-THE-MIDDLE (MITM) & REPLAY ATTACK
+# 🛡️ ĐỒ ÁN: NGHIÊN CỨU RỦI RO AN TOÀN THÔNG TIN TRONG ĐỒNG BỘ DỮ LIỆU TỰ ĐỘNG (FINTECH) VÀ ĐỀ XUẤT GIẢI PHÁP PHÒNG VỆ TOÀN DIỆN
 
-> **Môn học:** An toàn Thông tin / An ninh Mạng  
-> **Kịch bản thực tế:** Bảo vệ luồng dữ liệu lãi suất liên ngân hàng từ Ngân hàng Nhà nước (SBV) về cơ sở dữ liệu nội bộ của công ty Fintech.  
-> **Mô hình triển khai:** Red Team (Tấn công thực nghiệm) vs Blue Team (Phòng thủ chiều sâu).
-
----
-
-## 👥 1. BẢNG PHÂN CÔNG CÔNG VIỆC NHÓM (4 THÀNH VIÊN)
-
-| Vai trò | Phụ trách chính | Thư mục làm việc | Nhiệm vụ cốt lõi |
-| :--- | :--- | :--- | :--- |
-| **TV 1: Data & Crypto** | Thu thập dữ liệu & Mã hóa | [`fetcher/`](./fetcher/) | Quản lý script Python lấy lãi suất SBV, đóng gói JSON chuẩn hóa (Canonical JSON), tính mã băm HMAC-SHA256, sinh UUIDv4 Nonce và Unix Timestamp. |
-| **TV 2: Pen-tester (Hacker)** | Red Team: Khai thác lỗ hổng | [`pentest/`](./pentest/) | Cấu hình mạng / Kali Linux / mitmproxy, viết script tự động sửa đổi dữ liệu (Data Tampering) và script phát lại gói tin cũ (Replay Attack). |
-| **TV 3: Backend & Security** | Blue Team: Cổng an ninh & Lưu trữ | [`backend/`](./backend/) | Xây dựng API NestJS, Security Guard (so sánh HMAC timing-safe, lọc Timestamp 30s, check Nonce Redis), lưu trữ PostgreSQL, bảo mật Admin JWT HttpOnly + Blacklist. |
-| **TV 4: Frontend & Report** | SOC Dashboard & Báo cáo | [`frontend/`](./frontend/), [`docs/`](./docs/) | Xây dựng Next.js Dashboard vẽ biểu đồ lãi suất VNIBOR tương tác, hiển thị luồng cảnh báo đỏ thời gian thực (WebSocket), viết báo cáo và vẽ sơ đồ kỹ thuật. |
+> **Chủ đề nghiên cứu:** An toàn thông tin luồng trao đổi máy-với-máy (M2M Data Synchronization) trong hệ thống tài chính Fintech.  
+> **Kịch bản thực tế:** Tự động thu thập lãi suất thị trường liên ngân hàng (VNIBOR) từ Ngân hàng Nhà nước (SBV) / Vietstock về cơ sở dữ liệu nội bộ.  
+> **Mô hình đối kháng:** **Red Team** (Khai thác 5 lỗ hổng OWASP API Security bằng `mitmproxy`) vs **Blue Team** (Kiến trúc phòng thủ đa lớp chủ động - Active Defense in Depth).
 
 ---
 
-## 📊 2. BÁO CÁO HIỆN TRẠNG DỰ ÁN: CÁC TÍNH NĂNG ĐÃ LÀM ĐƯỢC GÌ?
+## 👥 1. BẢNG PHÂN CÔNG VAI TRÒ & TIẾN TRÌNH THỰC HIỆN (5 THÀNH VIÊN)
 
-Dự án hiện tại **ĐÃ LÀ MỘT HỆ THỐNG HOÀN CHỈNH CHẠY ĐƯỢC END-TO-END 100%**. Dưới đây là bảng phân loại chi tiết các chức năng:
-
-### ✅ A. Các chức năng ĐÃ HOÀN THIỆN Ở MỨC THỰC CHIẾN (Production / Security-Grade)
-
-| Chức năng | Cơ chế kỹ thuật | Trạng thái |
-| :--- | :--- | :---: |
-| **Chống Data Tampering** | Sử dụng thuật toán **HMAC-SHA256** với chuỗi chuẩn hóa `Canonical JSON` (sắp xếp key alphabet, loại bỏ khoảng trắng dư). Kiểm tra chữ ký bằng `crypto.timingSafeEqual` để triệt tiêu lỗ hổng Timing Attack. | **100%** |
-| **Chống Replay bằng Timestamp** | Kiểm tra độ lệch thời gian của Unix Timestamp: $\|t_{\text{server}} - t_{\text{client}}\| \le 30 \text{ giây}$. Quá 30 giây lập tức từ chối với mã lỗi `403 Forbidden`. | **100%** |
-| **Chống Replay bằng Nonce (Redis)** | Mỗi request mang 1 mã UUIDv4 duy nhất. Server lưu vào Redis với lệnh nguyên tử `SET nonce:<uuid> 1 EX 30 NX`. Nếu Nonce đã tồn tại $\rightarrow$ Chặn đứng đòn Replay trong cửa sổ 30 giây. | **100%** |
-| **Bảo mật Quản trị viên (Admin Session)** | Cấp JWT lưu trong **HttpOnly, SameSite=Lax, Secure Cookie**. JavaScript độc hại phía client không thể đọc được (Chống đánh cắp token qua lỗ hổng XSS). | **100%** |
-| **Cơ chế Logout an toàn (Token Blacklist)** | Khi Admin đăng xuất, JTI (JWT ID) được đưa vào **Redis Blacklist** với thời gian sống đúng bằng hạn còn lại của token. Dù hacker có sao chép cookie cũng không thể dùng lại. | **100%** |
-| **Cơ sở dữ liệu Bền vững (PostgreSQL)** | Tự động khởi tạo và lưu lịch sử lãi suất (`sync_records`, `rate_items`) và toàn bộ nhật ký các cuộc tấn công (`security_alerts`) vào PostgreSQL 16. | **100%** |
-| **Cảnh báo Tấn công Thời gian thực** | Tích hợp **WebSocket Server (Socket.io)** tại Backend. Bất kỳ khi nào phát hiện Tampering hay Replay Attack, tín hiệu lập tức được bắn thẳng lên SOC Dashboard mà không cần F5 trình duyệt. | **100%** |
-| **Công cụ Tấn công Red Team** | Script `pentest/mitm_tamper.py` hoạt động trực tiếp với `mitmproxy`/`mitmdump`. Script `pentest/replay_attack.py` hỗ trợ bắn phá lặp lại gói tin có hoặc không có headers. | **100%** |
+| Thành viên | Vai trò chính | Thư mục | Nhiệm vụ cụ thể | Thứ tự GitHub |
+| :--- | :--- | :--- | :--- | :--- |
+| **Thành viên 4** | **Backend Core** | [`backend/`](./backend/) | Khởi tạo NestJS, thiết kế PostgreSQL 16 (Docker), viết API nhận dữ liệu thô, tích hợp Redis Rate Limit và Hệ thống gửi Mail Báo động An ninh (SMTP / Mailpit). | **Bước 1 (Làm đầu tiên)** |
+| **Thành viên 5** | **Frontend** | [`frontend/`](./frontend/) | Dựng Next.js Dashboard, tích hợp Socket.io nhận cảnh báo real-time, cấu hình Content Security Policy (CSP) & HttpOnly Cookie. | **Bước 2 (Song song TV4)** |
+| **Thành viên 1** | **Data Engineer** | [`fetcher/`](./fetcher/) | Viết script Python cào lãi suất, giả lập biến động theo phút (Semi-Mock), cấu hình Cronjob bắn dữ liệu và đa kênh dự phòng (Redundancy). | **Bước 3 (Sau TV4)** |
+| **Thành viên 2** | **Red Team (Hacker)** | [`pentest/`](./pentest/) | Cài đặt Kali Linux / mitmproxy, thực hiện ARP Spoofing + mitmproxy sửa lãi suất, test Replay, DoS, XSS và BOLA/BFLA; quay video minh chứng (Không dùng Burp Suite). | **Bước 4 (Khi luồng thô chạy)** |
+| **Thành viên 3** | **Security Engineer** | [`backend/src/security/`](./backend/src/security/) | Triển khai chữ ký số bất đối xứng ECDSA (P-256), Timestamp, Redis Nonce cho cả Python và NestJS; viết RolesGuard kiểm tra RBAC và Sanitization chống Stored XSS. | **Bước 5 (Vá toàn bộ hệ thống)** |
 
 ---
 
-### ⚠️ B. Các chức năng ĐANG Ở MỨC ĐỘ DEMO / GIẢ LẬP (Cần hiểu rõ khi thuyết trình)
+## 🏗️ 2. KIẾN TRÚC HỆ THỐNG & TECH STACK
 
-| Điểm lưu ý | Hiện trạng trong mã nguồn | Lý do thiết kế & Ý nghĩa khi bảo vệ đồ án |
-| :--- | :--- | :--- |
-| **Nguồn dữ liệu lãi suất (`crawler.py`)** | Đang sử dụng bộ **mô phỏng thị trường thực tế** dựa trên bảng lãi suất tham chiếu của Ngân hàng Nhà nước (SBV) kèm độ rung lắc ngẫu nhiên ($\pm 0.04\%$) mỗi 10 giây. | **Chủ đích an toàn khi thuyết trình:** Tránh nguy cơ bị web SBV (`sbv.gov.vn`) chặn IP (CAPTCHA/WAF 403) hoặc nghẽn mạng làm hỏng buổi demo trực tiếp trước hội đồng. |
-| **Cơ chế Fallback thông minh (Postgres & Redis)** | Nếu máy thành viên **chưa bật Docker**, cả `RedisService` và `DatabaseService` đều tự động kích hoạt chế độ **In-Memory Resilient Fallback**. | Giúp thành viên trong nhóm có thể mở code test logic ngay lập tức mà không bao giờ bị crash server do thiếu dịch vụ ngoài. |
-| **Tài khoản Admin mặc định** | Cấu hình sẵn trong `.env`: tài khoản `admin` / mật khẩu `admin@fintech2026`. | Thuận tiện cho việc đăng nhập biểu diễn nhanh trong buổi báo cáo. |
-| **Nút gạt bảo mật trên giao diện** | Nút *"Chuyển đổi Phase 1 $\leftrightarrow$ Phase 3"* trên Dashboard gọi API `/api/rates/toggle-security`. | Giúp người thuyết trình chuyển đổi nhanh giữa hệ thống có lỗi và hệ thống đã vá mà **không cần phải khởi động lại server**. |
-
----
-
-## 🎬 3. HƯỚNG DẪN CHẠY DEMO TỪNG BƯỚC (DÀNH CHO BUỔI BÁO CÁO)
-
-### Bước 0: Chuẩn bị Môi trường (Chạy 1 lần đầu)
-1. **Khởi động Docker (PostgreSQL 16 & Redis 7)**:
-   ```powershell
-   docker compose up -d
-   ```
-   *(Kiểm tra: `docker ps` sẽ thấy 2 container `attt-postgres` và `attt-redis` đang chạy Healthy).*
-
-2. **Cài đặt thư viện Python (Thư mục gốc)**:
-   ```powershell
-   cd d:\ATTT\fetcher
-   pip install -r requirements.txt
-
-   cd d:\ATTT\pentest
-   pip install -r requirements.txt
-   ```
+1. **Data Fetcher Producer (Python + Cronjob)**:
+   - Cơ chế **Semi-Mock**: Dùng lãi suất thực tế của SBV làm gốc, tạo biên độ dao động vi mô ($\pm 0.04\%$) mỗi phút để luồng dữ liệu liên tục chảy vào hệ thống.
+   - Giữ **ECDSA Private Key** (`secp256r1`) để ký lên thông điệp chuẩn hóa Canonical JSON.
+   - Đa đường truyền dự phòng (**Multi-Channel Redundancy**): Hỗ trợ kênh chính (Primary Wi-Fi) và kênh phụ (Backup 4G).
+2. **Backend API Gateway (NestJS 12 + TypeScript)**:
+   - Tiếp nhận dữ liệu, xử lý nghiệp vụ tài chính, ghi nhận nhật ký tấn công (`security_alerts`).
+   - Tích hợp **Custom Logger** tuân thủ watermark: `TELE: @knddqh [<TIMESTAMP>] [<TAG>] <LOG> TELE: @knddqh`.
+3. **Cơ sở dữ liệu & Bộ nhớ đệm (Chạy hoàn toàn trong Docker)**:
+   - **PostgreSQL 16** (`attt-postgres` - Port `5432`): Lưu trữ lịch sử lãi suất và bảng kiểm toán an ninh.
+   - **Redis 7** (`attt-redis` - Port `6379`): Lưu vết Nonce vé 1 lần (TTL 30s), bộ đếm giới hạn lưu lượng (Rate Limiter), và Token Blacklist.
+4. **Frontend SOC Dashboard (Next.js 16 + Socket.io)**:
+   - Hiển thị biểu đồ cột biến động lãi suất liên ngân hàng theo thời gian thực.
+   - Radar giám sát an ninh (Security Operations Center) nhấp nháy chuông báo động đỏ ngay lập tức khi phát hiện xâm nhập.
+   - Cấu hình HttpOnly Cookie cho JWT Admin Session và CSP nghiêm ngặt.
+5. **Môi trường Kiểm thử Xâm nhập (Kali Linux / mitmproxy)**:
+   - Sử dụng duy nhất **mitmproxy** (`mitmdump`) và Python scripting để tự động hóa tấn công luồng máy-với-máy. Đã loại bỏ hoàn toàn Burp Suite.
 
 ---
 
-### Bước 1: Khởi động Hệ thống
-Mở **3 cửa sổ PowerShell** riêng biệt:
+## ⚔️ 3. NĂM KỊCH BẢN TẤN CÔNG THỰC NGHIỆM (RED TEAM) & GIẢI PHÁP PHÒNG THỦ (BLUE TEAM)
+
+| STT | Kịch Bản Tấn Công (Red Team) | Công cụ / Cơ chế Khai thác | Hậu quả ở Phase 1 (Vulnerable) | Giải pháp Phòng thủ (Blue Team Phase 3) |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **Data Tampering** (Thao túng dữ liệu) | `mitmproxy` script (`mitm_tamper.py`) chặn `POST /api/rates/sync`, sửa lãi suất ON từ ~4.8% lên **18.50%**. | Server nhận dữ liệu giả mạo, ghi đè vào DB $\rightarrow$ Sai lệch tính toán tài chính. | **Chữ ký số bất đối xứng ECDSA (P-256)**. Python giữ Private Key, NestJS giữ Public Key. Sai lệch 1 bit $\rightarrow$ Chữ ký sai $\rightarrow$ HTTP 401 Unauthorized. |
+| **2** | **Replay Attack** (Tấn công phát lại) | Script `replay_attack.py` bắt giữ gói tin cũ hợp lệ và bắn lại nhiều lần vào API. | Ghi đè dữ liệu cũ lên mới, phá vỡ tính lũy đẳng (Idempotency). | **Timestamp $\le 30$s + Redis Nonce (UUIDv4)**. Nonce lưu Redis với cờ nguyên tử `NX` và `TTL=30s`. Phát lại gói tin sẽ bị chặn với HTTP 403 Forbidden. |
+| **3** | **L7 DoS** (Từ chối dịch vụ tầng ứng dụng) | Script `dos_flood.py` xả lũ hàng chục request/giây để làm nghẽn CPU giải mã chữ ký. | CPU Server tăng vọt 100%, nghẽn hệ thống không xử lý được request hợp lệ. | **Redis Rate Limiter** tại cửa ngõ. Kiểm tra bộ đếm trên RAM trong microsecond trước khi chạm tới tầng giải mã chữ ký $\rightarrow$ HTTP 429 Too Many Requests. |
+| **4** | **Stored XSS** (Mã độc chéo trang lưu trữ) | Script `mitm_xss.py` tiêm `<script>` độc hại vào trường `source` khi lưu nhật ký lỗi. | Mã JavaScript lưu vào DB. Khi Admin mở Dashboard xem log, script chạy ngầm đánh cắp phiên. | **Input Sanitization** lọc sạch thẻ độc + **Content Security Policy (CSP)** + **HttpOnly Cookie** chống JavaScript đọc trộm JWT token. |
+| **5** | **BOLA / BFLA** (Leo thang đặc quyền API) | Script `mitm_bola.py` dùng token User thường, gửi payload sửa đổi `{"role": "ADMIN"}`. | Server chấp nhận role từ client $\rightarrow$ Hacker chiếm quyền quản trị viên Admin. | **NestJS RBAC Guard** (`RolesGuard`). Kiểm tra quyền hạn từ Claims của JWT $\rightarrow$ Từ chối với HTTP 403 Forbidden. |
+
+---
+
+## 🚀 4. HƯỚNG DẪN KHỞI CHẠY HỆ THỐNG VÀ THỰC HIỆN DEMO
+
+### Bước 0: Bật Hạ tầng Docker (PostgreSQL 16 & Redis 7)
+Mở PowerShell tại thư mục `D:\ATTT`:
+```powershell
+docker compose up -d
+```
+*Kiểm tra:* `docker ps` sẽ thấy container `attt-postgres` (port 5432) và `attt-redis` (port 6379) đang ở trạng thái **healthy**.
+
+---
+
+### Bước 1: Khởi động 3 Dịch vụ Hệ thống
+Mở 3 cửa sổ Terminal riêng biệt:
 
 - **Terminal 1: Chạy Backend NestJS (Cổng 3001)**
   ```powershell
-  cd d:\ATTT\backend
+  cd D:\ATTT\backend
   npm run start:dev
   ```
 
 - **Terminal 2: Chạy Frontend SOC Dashboard (Cổng 3000)**
   ```powershell
-  cd d:\ATTT\frontend
+  cd D:\ATTT\frontend
   npm run dev
   ```
-  👉 Mở trình duyệt tại: **`http://localhost:3000`**
+  👉 Mở trình duyệt truy cập: **`http://localhost:3000`**
 
-- **Terminal 3: Chạy Data Fetcher Agent (Python)**
+- **Terminal 3: Chạy Data Fetcher (Python)**
   ```powershell
-  cd d:\ATTT\fetcher
+  cd D:\ATTT\fetcher
   python client.py --vulnerable
   ```
-  *Lúc này trên Dashboard, bạn sẽ thấy cột biểu đồ lãi suất xanh lam (VNIBOR) bắt đầu nhảy số liệu theo chu kỳ 10 giây.*
+  *(Trên Dashboard, biểu đồ lãi suất VNIBOR bắt đầu hiển thị và tự động cập nhật mỗi 10 giây).*
 
 ---
 
-### 💣 Bước 2: DEMO GIAI ĐOẠN 1 - TẤN CÔNG THÀNH CÔNG (RED TEAM)
+### Bước 2: Thực hiện Demo Tấn công Red Team
 
-**Mục tiêu:** Chứng minh hệ thống truyền thống gửi plaintext rất dễ bị tấn công.
+Mở **Terminal thứ 4** tại thư mục `D:\ATTT\pentest`:
 
-#### Kịch bản 1: Man-in-the-Middle (Thao túng dữ liệu lãi suất)
-1. Đảm bảo Dashboard đang ở chế độ **`Phase 1: Vulnerable`** (đèn đỏ/vàng trên header).
-2. Chạy công cụ can thiệp gói tin của Hacker ở Terminal thứ 4:
-   ```powershell
-   cd d:\ATTT\pentest
-   mitmdump -s mitm_tamper.py -p 8080
-   ```
-3. Định tuyến proxy cho Python Fetcher để đi qua trạm kiểm soát của Hacker:
-   ```powershell
-   $env:HTTP_PROXY="http://127.0.0.1:8080"
-   python client.py --vulnerable
-   ```
-4. **Kết quả quan sát trên Dashboard:**
-   - Cột lãi suất Qua đêm (ON) nhảy vọt từ ~4.8% lên **18.50%**!
-   - Đèn trạng thái chuyển sang **đỏ rực**: `CẢNH BÁO: DỮ LIỆU BỊ SỬA ĐỔI (TAMPERED)`.
-   - Cơ sở dữ liệu ghi nhận số liệu giả mạo $\rightarrow$ *Tấn công MITM thành công!*
+#### Kịch bản 1: Thao túng dữ liệu (Data Tampering)
+- **Trên Windows / Kali Linux với mitmproxy:**
+  ```powershell
+  mitmdump -s mitm_tamper.py -p 8080
+  ```
+- **Hoặc chạy kiểm thử nhanh dạng Standalone:**
+  ```powershell
+  python mitm_tamper.py
+  ```
 
-#### Kịch bản 2: Replay Attack (Phát lại gói tin cũ)
-1. Ở cửa sổ Terminal của Pentest:
-   ```powershell
-   python replay_attack.py --url http://localhost:3001/api/rates/sync --count 3
-   ```
-2. **Kết quả:** Backend chấp nhận toàn bộ (`HTTP 200/201 OK`), ép hệ thống ghi đè dữ liệu cũ.
-
----
-
-### 🛡️ Bước 3: DEMO GIAI ĐOẠN 3 - LÁ CHẮN AN NINH HOẠT ĐỘNG (BLUE TEAM)
-
-**Mục tiêu:** Kích hoạt cơ chế phòng thủ chuyên sâu và chứng minh Hacker bị đánh bại hoàn toàn.
-
-1. **Bật chế độ bảo vệ**:
-   - Bấm nút **"Kích hoạt Phase 3 (Bật Lá Chắn HMAC)"** trên thanh Header của Dashboard.
-   - Hoặc chuyển chế độ của Python Fetcher sang bảo mật:
-     ```powershell
-     python client.py --protected
-     ```
-2. **Thử nghiệm lại Tấn công MITM:**
-   - Hacker cố tình sửa đổi payload qua mitmproxy.
-   - **Kết quả:** Backend tính lại mã băm HMAC $\rightarrow$ Phát hiện chữ ký không khớp $\rightarrow$ Trả về **`HTTP 401 Unauthorized (HMAC_SIGNATURE_MISMATCH)`**.
-   - Bảng **RED TEAM ATTACK RADAR** trên Dashboard ngay lập tức nháy chuông và hiện thông báo đỏ:
-     `TẤN CÔNG THAO TÚNG DỮ LIỆU (DATA TAMPERING / MITM) BỊ CHẶN ĐỨNG!`.
-
-3. **Thử nghiệm lại Tấn công Replay Attack:**
-   - Chạy script bắn lại gói tin cũ kèm headers:
-     ```powershell
-     python replay_attack.py --url http://localhost:3001/api/rates/sync --count 3 --with-headers
-     ```
-   - **Kết quả:**
-     - Lần 1: Bị từ chối ngay do Timestamp đã quá hạn 30 giây (`HTTP 403 Forbidden`).
-     - Nếu chỉnh giờ gian lận: Bị Redis chặn đứng do Nonce đã xuất hiện trước đó (`REPLAY_ATTACK_DETECTED`).
-     - Radar trên Dashboard tiếp tục hiện cảnh báo ngăn chặn Replay Attack!
-
----
-
-### 🔑 Bước 4: DEMO BẢO MẬT QUẢN TRỊ VIÊN (ADMIN SESSION)
-
-1. Trên Dashboard, bấm nút **"Admin Login"**.
-2. Nhập thông tin: `admin` / `admin@fintech2026`.
-3. Kiểm tra bằng Developer Tools (F12 $\rightarrow$ Application $\rightarrow$ Cookies):
-   - Thấy cookie `admin_jwt` có cờ **HttpOnly** $\rightarrow$ Chứng minh mã độc JavaScript/XSS không thể đọc trộm token.
-4. Bấm nút **Đăng xuất (Logout)**:
-   - Backend đưa Token JTI vào **Redis Blacklist**.
-   - Thử sao chép token cũ gọi API `/api/auth/me` $\rightarrow$ Server trả về `401 Unauthorized` vì token đã bị vô hiệu hóa trong Redis.
-
----
-
-## 📁 4. CẤU TRÚC MÃ NGUỒN TOÀN BỘ DỰ ÁN
-
+#### Kịch bản 2: Tấn công phát lại (Replay Attack)
+```powershell
+python replay_attack.py --count 3 --with-headers
 ```
-d:/ATTT/
-├── 📄 docker-compose.yml          # Container PostgreSQL 16 & Redis 7
-├── 📄 README.md                   # Toàn bộ cẩm nang dự án (File này)
-├── 📄 .gitignore                  # Cấu hình bỏ qua tệp rác
-│
-├── 📁 fetcher/                    # [TV 1] Python Fetcher & Cryptography
-│   ├── crawler.py                 # Thu thập/mô phỏng lãi suất liên ngân hàng
-│   ├── client.py                  # Gửi request (Hỗ trợ --vulnerable và --protected)
-│   ├── requirements.txt
-│   ├── .env & .env.example
-│   └── README.md
-│
-├── 📁 pentest/                    # [TV 2] Công cụ Hacker Red Team
-│   ├── mitm_tamper.py             # Script mitmproxy tự động đổi rate thành 18.5%
-│   ├── replay_attack.py           # Script tự động bắn phá gói tin cũ
-│   ├── requirements.txt
-│   └── README.md
-│
-├── 📁 backend/                    # [TV 3] NestJS Backend & Bảo mật Chiều sâu
-│   ├── src/
-│   │   ├── database/              # PostgreSQL Service (Schema SQL & Connection Pool)
-│   │   ├── redis/                 # Redis Service (Nonce TTL & Token Blacklist)
-│   │   ├── security/              # HMAC-SHA256, Canonical JSON, SecurityGuard
-│   │   ├── gateway/               # WebSocket Gateway (Socket.io phát cảnh báo)
-│   │   ├── rates/                 # API Đồng bộ, Lịch sử & Đổi chế độ an ninh
-│   │   └── auth/                  # Quản lý phiên Admin, HttpOnly JWT & Blacklist
-│   ├── package.json & dist/
-│   └── .env & .env.example
-│
-├── 📁 frontend/                   # [TV 4] Next.js SOC Monitoring Dashboard
-│   ├── src/app/
-│   │   ├── globals.css            # Dark Cybersecurity Design System
-│   │   ├── layout.tsx             # Metadata & HTML container
-│   │   └── page.tsx               # Giao diện SOC giám sát & Radar cảnh báo
-│   └── package.json & .next/
-│
-└── 📁 docs/                       # Tài liệu báo cáo & Sơ đồ kiến trúc
-    ├── ARCHITECTURE.md            # Thiết kế kiến trúc & cơ chế phòng thủ chiều sâu
-    ├── DATA_FLOW.md               # Sơ đồ Sequence Diagram so sánh 2 giai đoạn
-    └── REPORT_TEMPLATE.md         # Khung sườn báo cáo kỹ thuật môn học
+
+#### Kịch bản 3: Tấn công L7 DoS (Quá tải CPU)
+```powershell
+python dos_flood.py --count 30 --threads 5
+```
+*(Quan sát: 15 request đầu chạm ngưỡng, 15 request sau bị Redis Rate Limiter chặn đứng tức thì với HTTP 429).*
+
+#### Kịch bản 4: Tấn công Stored XSS
+```powershell
+python mitm_xss.py
+```
+
+#### Kịch bản 5: Tấn công Leo thang đặc quyền (BOLA / BFLA)
+```powershell
+python mitm_bola.py
 ```
 
 ---
 
-## 💡 5. TỔNG KẾT VÀ GỢI Ý MỞ RỘNG (NẾU CẦN ĐIỂM TỐI ĐA)
-1. **Dữ liệu thật từ SBV**: Nếu muốn cào live 100% từ `sbv.gov.vn`, TV1 có thể mở rộng file `fetcher/crawler.py` bằng `BeautifulSoup` và giữ bộ sinh giả lập hiện tại làm fallback.
-2. **Triển khai máy ảo Kali**: TV2 có thể cài đặt VirtualBox chạy Kali Linux và chạy file `pentest/mitm_tamper.py` trên Kali để quay video demo đóng vai Hacker bên ngoài mạng LAN.
+### Bước 3: Kích hoạt Lá chắn Phòng vệ Chủ động (Blue Team)
+1. Trên giao diện Dashboard `http://localhost:3000`, bấm nút **"Kích hoạt Phase 3 (Bật Lá Chắn ECDSA)"**.
+2. Chuyển Data Fetcher sang chế độ bảo vệ:
+   ```powershell
+   python client.py --protected --redundant
+   ```
+3. Chạy lại bất kỳ kịch bản tấn công nào ở Bước 2:
+   - Mọi hành vi xâm nhập lập tức bị chặn đứng.
+   - Radar an ninh trên Dashboard nháy chuông đỏ cảnh báo theo thời gian thực.
+   - Bảng nhật ký `security_alerts` trong PostgreSQL ghi nhận đầy đủ IP và chi tiết gói tin vi phạm.
+   - Hệ thống tự động gửi thư điện tử (Email) báo động đỏ tới hộp thư quản trị viên (Xem trực quan tại Webmail: http://localhost:8025).
+
+---
+
+## 📋 5. QUY CHUẨN ĐỊNH DẠNG LOG WATERMARK BẢN QUYỀN (@knddqh)
+Toàn bộ mã nguồn Backend, Data Fetcher, Pentest và tệp `batch_progress.log` đều áp dụng nghiêm ngặt định dạng:
+```
+TELE: @knddqh [<TIMESTAMP>] [<THREAD/TAG>] <NỘI DUNG LOG CHI TIẾT> TELE: @knddqh
+```
+*Bảo đảm tính toàn vẹn và nhận diện quyền sở hữu đồ án trong suốt vòng đời vận hành.*

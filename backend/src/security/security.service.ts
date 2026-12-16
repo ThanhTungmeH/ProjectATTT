@@ -1,19 +1,58 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { RedisService } from '../redis/redis.service.js';
 
 @Injectable()
-export class SecurityService {
+export class SecurityService implements OnModuleInit {
   private readonly logger = new Logger(SecurityService.name);
-  private readonly secretKey = process.env.SECRET_KEY || 'fintech_super_secret_hmac_key_2026';
+  private ecdsaPublicKeyPem: string = '';
 
   constructor(private readonly redisService: RedisService) {}
+
+  onModuleInit() {
+    this.loadPublicKey();
+  }
+
+  private loadPublicKey() {
+    // 1. Kiểm tra qua biến môi trường
+    if (process.env.ECDSA_PUBLIC_KEY) {
+      this.ecdsaPublicKeyPem = process.env.ECDSA_PUBLIC_KEY;
+      this.logger.log('[Security] Đã tải ECDSA Public Key từ biến môi trường.');
+      return;
+    }
+
+    // 2. Tìm tệp keys/ecdsa_public_key.pem
+    const possiblePaths = [
+      path.resolve(process.cwd(), 'keys', 'ecdsa_public_key.pem'),
+      path.resolve(process.cwd(), '..', 'backend', 'keys', 'ecdsa_public_key.pem'),
+      path.resolve(process.cwd(), '..', 'fetcher', 'keys', 'ecdsa_public_key.pem'),
+      'D:\\ATTT\\backend\\keys\\ecdsa_public_key.pem',
+    ];
+
+    for (const p of possiblePaths) {
+      if (fs.existsSync(p)) {
+        try {
+          this.ecdsaPublicKeyPem = fs.readFileSync(p, 'utf8');
+          this.logger.log(`[Security] Đã tải ECDSA Public Key từ tệp: ${p}`);
+          return;
+        } catch (e: any) {
+          this.logger.warn(`[Security] Lỗi khi đọc tệp khóa: ${p}: ${e.message}`);
+        }
+      }
+    }
+
+    this.logger.warn(
+      '[Security Warning] Không tìm thấy tệp ECDSA Public Key. Vui lòng kiểm tra thư mục keys/ hoặc biến ECDSA_PUBLIC_KEY.',
+    );
+  }
 
   /**
    * Chuẩn hóa đối tượng JSON theo chuẩn Canonical JSON:
    * 1. Sắp xếp các keys theo thứ tự từ điển (alphabetical sort).
    * 2. Loại bỏ toàn bộ khoảng trắng dư thừa.
-   * Đảm bảo tính toán mã băm SHA256 khớp 100% với Python json.dumps(obj, sort_keys=True, separators=(',', ':'))
+   * Đảm bảo tính toán chữ ký khớp 100% với Python json.dumps(obj, sort_keys=True, separators=(',', ':'))
    */
   canonicalize(obj: any): string {
     if (obj === null || typeof obj !== 'object') {
@@ -31,40 +70,41 @@ export class SecurityService {
   }
 
   /**
-   * Tính toán chữ ký số HMAC-SHA256 trên chuỗi thông điệp chuẩn hóa:
-   * message = `${timestamp}:${nonce}:${canonicalBody}`
+   * Xác minh chữ ký số bất đối xứng ECDSA (SECP256R1 / prime256v1 + SHA256)
+   * Thông điệp ký: `${timestamp}:${nonce}:${canonicalBody}`
+   * Chữ ký: Base64 DER encoding từ Python client
    */
-  computeHmac(timestamp: number | string, nonce: string, canonicalBody: string): string {
-    const message = `${timestamp}:${nonce}:${canonicalBody}`;
-    return crypto
-      .createHmac('sha256', this.secretKey)
-      .update(message, 'utf8')
-      .digest('hex');
-  }
-
-  /**
-   * So sánh chữ ký bằng crypto.timingSafeEqual để chống Timing Attack
-   */
-  verifySignature(
-    providedSignature: string,
+  verifyEcdsaSignature(
+    signatureBase64: string,
     timestamp: number | string,
     nonce: string,
     canonicalBody: string,
-  ): { valid: boolean; expectedSignature: string } {
-    const expectedSignature = this.computeHmac(timestamp, nonce, canonicalBody);
+  ): { valid: boolean; error?: string } {
+    if (!this.ecdsaPublicKeyPem) {
+      this.loadPublicKey();
+      if (!this.ecdsaPublicKeyPem) {
+        return { valid: false, error: 'Chưa cấu hình ECDSA Public Key trên Backend Server.' };
+      }
+    }
+
+    if (!signatureBase64 || signatureBase64.trim().length === 0) {
+      return { valid: false, error: 'Chữ ký rỗng (Missing ECDSA signature).' };
+    }
 
     try {
-      const bufA = Buffer.from(providedSignature.toLowerCase(), 'utf8');
-      const bufB = Buffer.from(expectedSignature.toLowerCase(), 'utf8');
+      const message = `${timestamp}:${nonce}:${canonicalBody}`;
+      const verify = crypto.createVerify('SHA256');
+      verify.update(message, 'utf8');
 
-      if (bufA.length !== bufB.length) {
-        return { valid: false, expectedSignature };
-      }
+      const isValid = verify.verify(
+        this.ecdsaPublicKeyPem,
+        signatureBase64.trim(),
+        'base64',
+      );
 
-      const match = crypto.timingSafeEqual(bufA, bufB);
-      return { valid: match, expectedSignature };
-    } catch {
-      return { valid: false, expectedSignature };
+      return { valid: isValid };
+    } catch (err: any) {
+      return { valid: false, error: `Lỗi giải mã chữ ký ECDSA: ${err?.message}` };
     }
   }
 
@@ -91,7 +131,7 @@ export class SecurityService {
     if (drift > maxToleranceSeconds) {
       return {
         valid: false,
-        reason: `Gói tin quá hạn hoặc lệch giờ: độ lệch ${drift}s vượt ngưỡng ${maxToleranceSeconds}s.`,
+        reason: `Gói tin quá hạn hoặc lệch giờ: độ lệch ${drift}s vượt ngưỡng cho phép ${maxToleranceSeconds}s.`,
         driftSeconds: drift,
       };
     }
@@ -100,7 +140,7 @@ export class SecurityService {
   }
 
   /**
-   * Kiểm tra và đánh dấu Nonce trên Redis (chống Replay Attack gói tin trong cùng cửa sổ 30s)
+   * Kiểm tra và đánh dấu Nonce trên Redis (chống Replay Attack trong cùng cửa sổ 30s)
    */
   async verifyNonce(nonceHeader: string | undefined, ttlSeconds = 30): Promise<{ valid: boolean; reason?: string }> {
     if (!nonceHeader || nonceHeader.trim().length === 0) {
@@ -111,7 +151,7 @@ export class SecurityService {
     if (!isUnique) {
       return {
         valid: false,
-        reason: `Phát hiện Replay Attack: Nonce [${nonceHeader}] đã được sử dụng trước đó!`,
+        reason: `Phát hiện Replay Attack: Nonce [${nonceHeader}] đã được sử dụng trước đó trong cửa sổ ${ttlSeconds}s!`,
       };
     }
 

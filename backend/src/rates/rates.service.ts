@@ -54,15 +54,21 @@ export class RatesService implements OnModuleInit {
       }
     }
 
+    const syncedAt =
+      payload.timestamp_iso && !isNaN(Date.parse(payload.timestamp_iso))
+        ? new Date(payload.timestamp_iso).toISOString()
+        : new Date().toISOString();
+
     const record: SyncRecord = {
       id: `sync_${Date.now()}_${Math.random().toString(36).substring(7)}`,
-      syncedAt: new Date().toISOString(),
+      syncedAt,
       source: payload.source || 'State Bank of Vietnam (SBV)',
       currency: payload.currency || 'VND',
       rates: (payload.rates || []).map((r: any) => ({
         code: r.code,
         term: r.term,
         rate: Number(r.rate),
+        volume: r.volume !== undefined ? Number(r.volume) : 0,
         unit: r.unit || '%/năm',
       })),
       isTampered,
