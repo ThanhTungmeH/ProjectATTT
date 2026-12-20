@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { AlertOctagon, TrendingUp, BarChart3 } from 'lucide-react';
+import { SBV_DECEMBER_2026_RECORDS } from '../data/sbvDecember2026';
 
 export interface ChartRateItem {
   code: string;
@@ -110,7 +111,12 @@ export default function InterbankChart({
   // Sắp xếp theo thời gian tăng dần (cũ -> mới từ trái qua phải)
   // Nếu bật decemberOnly: chỉ giữ dữ liệu tháng 12/2026 và khử trùng lặp theo ngày (giữ bản ghi mới nhất mỗi ngày, trừ bản ghi bị tampered)
   const timeline = useMemo(() => {
-    const source = history.length > 0 ? history : latestRecord ? [latestRecord] : [];
+    const source =
+      history.length > 0
+        ? history
+        : latestRecord
+          ? [latestRecord]
+          : SBV_DECEMBER_2026_RECORDS;
     let chronological = [...source].sort(
       (a, b) => new Date(a.syncedAt).getTime() - new Date(b.syncedAt).getTime(),
     );

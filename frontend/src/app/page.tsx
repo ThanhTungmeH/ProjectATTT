@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { io, Socket } from 'socket.io-client';
 import InterbankChart from '../components/InterbankChart';
+import { SBV_DECEMBER_2026_RECORDS } from '../data/sbvDecember2026';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -30,6 +31,7 @@ interface RateItem {
   code: string;
   term: string;
   rate: number;
+  volume?: number;
   unit: string;
 }
 
@@ -79,8 +81,8 @@ function getBackendUrl(): string {
 export default function DashboardPage() {
   const [mounted, setMounted] = useState<boolean>(false);
   const [backendUrl, setBackendUrl] = useState<string>('http://localhost:3001');
-  const [latestRecord, setLatestRecord] = useState<SyncRecord | null>(null);
-  const [history, setHistory] = useState<SyncRecord[]>([]);
+  const [latestRecord, setLatestRecord] = useState<SyncRecord | null>(SBV_DECEMBER_2026_RECORDS[0]);
+  const [history, setHistory] = useState<SyncRecord[]>(SBV_DECEMBER_2026_RECORDS);
   const [alerts, setAlerts] = useState<SecurityAlert[]>([]);
   const [isSecurityEnforced, setIsSecurityEnforced] = useState<boolean>(false);
   const [dbStatus, setDbStatus] = useState<{ isConnected: boolean; engine: string }>({
@@ -114,7 +116,14 @@ export default function DashboardPage() {
       }
       if (histRes.ok) {
         const d = await histRes.json();
-        if (d.data) setHistory(d.data);
+        if (d.data && Array.isArray(d.data) && d.data.length > 0) {
+          const existingIds = new Set(d.data.map((r: SyncRecord) => r.id));
+          const merged = [
+            ...d.data,
+            ...SBV_DECEMBER_2026_RECORDS.filter((seed) => !existingIds.has(seed.id)),
+          ];
+          setHistory(merged);
+        }
       }
       if (alertsRes.ok) {
         const d = await alertsRes.json();
