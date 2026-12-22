@@ -282,13 +282,11 @@ def build_payload_from_day(day_data: dict, jitter: bool = False) -> dict:
 def fetch_interbank_rates() -> dict:
     """
     Lấy dữ liệu thật mới nhất của tháng 12/2026 từ SBV (ngày gần nhất).
+    Giữ nguyên ngày áp dụng thực tế (date_vn) của SBV cho timestamp_iso thay vì ghi đè bằng ngày hiện tại.
     """
     days = fetch_sbv_december_2026()
     latest = days[-1]
-    now = datetime.datetime.now(datetime.timezone.utc)
-    payload = build_payload_from_day(latest, jitter=False)
-    payload["timestamp_iso"] = now.isoformat()
-    return payload
+    return build_payload_from_day(latest, jitter=False)
 
 
 if __name__ == "__main__":

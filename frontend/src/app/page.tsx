@@ -290,6 +290,8 @@ export default function DashboardPage() {
   };
 
   const isTampered = latestRecord?.isTampered || false;
+  const isStandardUser = adminUser?.role === 'USER';
+  const isAdminUser = adminUser?.role === 'ADMIN';
 
   // Chuẩn hóa bảng kỳ hạn đầy đủ (ON, 1W -> 9M, 1Y) có fallback từ lịch sử để luôn đủ số liệu khi demo
   const fullLatestRates = FULL_TENORS.map((t) => {
@@ -424,44 +426,68 @@ export default function DashboardPage() {
             <span>{wsConnected ? 'SOC LIVE' : 'OFFLINE'}</span>
           </div>
 
-          {/* Toggle Security Mode Button */}
-          <button
-            onClick={handleToggleSecurity}
-            className={`btn ${isSecurityEnforced ? 'btn-danger' : 'btn-primary'}`}
-            style={{ fontWeight: 700 }}
-          >
-            {isSecurityEnforced ? (
-              <>
-                <Unlock size={16} /> Chuyển sang Phase 1 (Mở Lỗ Hổng)
-              </>
-            ) : (
-              <>
-                <Lock size={16} /> Kích hoạt Phase 3 (Bật Lá Chắn ECDSA)
-              </>
-            )}
-          </button>
+          {/* Toggle Security Mode Button (Chỉ mở khi đã đăng nhập ADMIN) */}
+          {!isAdminUser ? (
+            <button
+              onClick={() => {
+                setLoginUsername('admin');
+                setLoginPassword('admin@fintech2026');
+                setLoginModalOpen(true);
+              }}
+              className="btn btn-secondary"
+              style={{ fontWeight: 600, opacity: 0.85, borderColor: 'rgba(245, 158, 11, 0.45)', color: '#fbbf24' }}
+              title={
+                isStandardUser
+                  ? 'Tài khoản USER không có quyền TOGGLE_SECURITY. Bấm để đổi sang ADMIN.'
+                  : 'Cần đăng nhập tài khoản ADMIN để bật/tắt lá chắn bảo mật.'
+              }
+            >
+              <Lock size={16} /> {isStandardUser ? 'Bật/Tắt Lá Chắn (Chỉ ADMIN)' : 'Đăng nhập ADMIN để Bật/Tắt Lá Chắn'}
+            </button>
+          ) : (
+            <button
+              onClick={handleToggleSecurity}
+              className={`btn ${isSecurityEnforced ? 'btn-danger' : 'btn-primary'}`}
+              style={{ fontWeight: 700 }}
+            >
+              {isSecurityEnforced ? (
+                <>
+                  <Unlock size={16} /> Chuyển sang Phase 1 (Mở Lỗ Hổng)
+                </>
+              ) : (
+                <>
+                  <Lock size={16} /> Kích hoạt Phase 3 (Bật Lá Chắn ECDSA)
+                </>
+              )}
+            </button>
+          )}
 
           {/* Refresh Data */}
           <button onClick={() => fetchData()} className="btn btn-secondary" title="Tải lại số liệu">
             <RefreshCw size={15} />
           </button>
 
-          {/* Webmail Inbox Link (Mailpit) */}
-          <a
-            href={backendUrl.replace(':3001', ':8025')}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', textDecoration: 'none' }}
-            title={`Mở hòm thư Webmail giám sát an ninh (Mailpit: ${backendUrl.replace(':3001', ':8025')})`}
-          >
-            <Mail size={15} color="var(--accent-cyan)" /> Hòm Thư SOC
-          </a>
+          {/* Webmail Inbox Link (Mailpit) - Chỉ hiện khi đã đăng nhập ADMIN */}
+          {isAdminUser && (
+            <a
+              href={backendUrl.replace(':3001', ':8025')}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', textDecoration: 'none' }}
+              title={`Mở hòm thư Webmail giám sát an ninh (Mailpit: ${backendUrl.replace(':3001', ':8025')})`}
+            >
+              <Mail size={15} color="var(--accent-cyan)" /> Hòm Thư SOC
+            </a>
+          )}
 
-          {/* Admin Auth Status */}
+          {/* Auth Status */}
           {adminUser ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span className="badge badge-emerald" style={{ gap: '6px' }}>
+              <span
+                className={`badge ${isAdminUser ? 'badge-emerald' : 'badge-amber'}`}
+                style={{ gap: '6px' }}
+              >
                 <UserCheck size={14} /> {adminUser.username} ({adminUser.role})
               </span>
               <button
@@ -475,7 +501,7 @@ export default function DashboardPage() {
             </div>
           ) : (
             <button onClick={() => setLoginModalOpen(true)} className="btn btn-secondary">
-              <Key size={15} /> Đăng nhập Admin
+              <Key size={15} /> Đăng nhập (Admin / User)
             </button>
           )}
         </div>
@@ -895,27 +921,161 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: ATTACK RADAR & SOC MONITORING */}
+        {/* RIGHT COLUMN: ATTACK RADAR & SOC MONITORING (CHỈ MỞ KHI ĐÃ ĐĂNG NHẬP ADMIN) */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-          {/* Tab Selection */}
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              onClick={() => setActiveTab('RADAR')}
-              className={`btn ${activeTab === 'RADAR' ? 'btn-primary' : 'btn-secondary'}`}
-              style={{ flex: 1, fontSize: '0.8rem' }}
+          {!isAdminUser ? (
+            <div
+              className="glass-panel"
+              style={{
+                padding: '28px 24px',
+                border: '1px solid rgba(245, 158, 11, 0.35)',
+                background: 'linear-gradient(180deg, rgba(245, 158, 11, 0.06) 0%, rgba(13, 18, 30, 0.96) 100%)',
+              }}
             >
-              <Terminal size={14} /> Attack Radar ({alerts.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('PENTEST_GUIDE')}
-              className={`btn ${activeTab === 'PENTEST_GUIDE' ? 'btn-primary' : 'btn-secondary'}`}
-              style={{ flex: 1, fontSize: '0.8rem' }}
-            >
-              <Zap size={14} /> mitmproxy Pentest
-            </button>
-          </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
+                <div
+                  style={{
+                    width: '44px',
+                    height: '44px',
+                    borderRadius: '10px',
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    border: '1px solid rgba(245, 158, 11, 0.4)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Lock size={22} color="#fbbf24" />
+                </div>
+                <div>
+                  <h2 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#fde68a', margin: 0 }}>
+                    {isStandardUser
+                      ? 'GIAO DIỆN CHUYÊN VIÊN PHÂN TÍCH (USER)'
+                      : 'KHU VỰC QUẢN TRỊ SOC (YÊU CẦU ĐĂNG NHẬP)'}
+                  </h2>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                    {isStandardUser ? (
+                      <>
+                        Quyền hiện tại: <code style={{ color: '#fbbf24' }}>READ_RATES</code> (Chỉ xem lãi suất)
+                      </>
+                    ) : (
+                      <>
+                        Trạng thái: <code style={{ color: '#fbbf24' }}>CHƯA ĐĂNG NHẬP (GUEST)</code> · Chỉ xem dữ liệu công khai
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
 
-          {activeTab === 'RADAR' ? (
+              {isStandardUser && adminUser && (
+                <div
+                  style={{
+                    background: 'rgba(0, 0, 0, 0.35)',
+                    borderRadius: '10px',
+                    padding: '16px',
+                    border: '1px solid rgba(255, 255, 255, 0.06)',
+                    marginBottom: '16px',
+                    fontSize: '0.82rem',
+                    lineHeight: 1.6,
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: '8px' }}>
+                    Thông tin tài khoản đang đăng nhập:
+                  </div>
+                  <div>• Username: <span className="mono" style={{ color: '#38bdf8' }}>{adminUser.username}</span></div>
+                  <div>• Email: <span className="mono">{adminUser.email}</span></div>
+                  <div>• Role: <span className="badge badge-amber" style={{ fontSize: '0.68rem' }}>USER</span></div>
+                </div>
+              )}
+
+              <div
+                style={{
+                  background: 'rgba(244, 63, 94, 0.08)',
+                  border: '1px solid rgba(244, 63, 94, 0.25)',
+                  borderRadius: '10px',
+                  padding: '16px',
+                  fontSize: '0.8rem',
+                  lineHeight: 1.6,
+                  color: '#fda4af',
+                  marginBottom: '18px',
+                }}
+              >
+                <strong>Khu vực được bảo vệ bởi RBAC (RolesGuard):</strong>
+                <br />
+                {isStandardUser ? (
+                  <>
+                    Tài khoản <code>USER</code> bị khóa quyền truy cập <strong>Attack Radar (Nhật ký tấn công)</strong>,{' '}
+                    <strong>Hòm Thư SOC (Mailpit)</strong> và nút <strong>Bật/Tắt Lá chắn bảo mật</strong>.
+                    <br />
+                    Nếu Hacker dùng tài khoản này sửa payload thành <code>role: &quot;ADMIN&quot;</code> (kịch bản BOLA/BFLA), hệ thống ở Phase 3 sẽ chặn đứng với mã <code>403 Forbidden</code>.
+                  </>
+                ) : (
+                  <>
+                    Khi chưa đăng nhập, bạn chỉ có thể xem biểu đồ &amp; bảng lãi suất liên ngân hàng ở cột bên trái.
+                    <br />
+                    Vui lòng đăng nhập tài khoản <code>ADMIN</code> để mở khóa <strong>Attack Radar</strong>,{' '}
+                    <strong>Hòm Thư SOC</strong> và công tắc chuyển đổi <strong>Phase 1 ↔ Phase 3</strong>.
+                  </>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  onClick={() => {
+                    setLoginUsername('admin');
+                    setLoginPassword('admin@fintech2026');
+                    setLoginModalOpen(true);
+                  }}
+                  className="btn btn-primary"
+                  style={{ fontSize: '0.8rem' }}
+                >
+                  <Key size={14} /> {isStandardUser ? 'Đổi sang tài khoản ADMIN' : 'Đăng nhập ADMIN'}
+                </button>
+                {!isStandardUser ? (
+                  <button
+                    onClick={() => {
+                      setLoginUsername('user');
+                      setLoginPassword('user@fintech2026');
+                      setLoginModalOpen(true);
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.8rem' }}
+                  >
+                    <Users size={14} /> Đăng nhập thử USER
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleLogout}
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.8rem' }}
+                  >
+                    <LogOut size={14} /> Đăng xuất
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Tab Selection */}
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button
+                  onClick={() => setActiveTab('RADAR')}
+                  className={`btn ${activeTab === 'RADAR' ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ flex: 1, fontSize: '0.8rem' }}
+                >
+                  <Terminal size={14} /> Attack Radar ({alerts.length})
+                </button>
+                <button
+                  onClick={() => setActiveTab('PENTEST_GUIDE')}
+                  className={`btn ${activeTab === 'PENTEST_GUIDE' ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ flex: 1, fontSize: '0.8rem' }}
+                >
+                  <Zap size={14} /> mitmproxy Pentest
+                </button>
+              </div>
+
+              {activeTab === 'RADAR' ? (
             <div className="glass-panel" style={{ padding: '24px' }}>
               <div
                 style={{
@@ -1114,6 +1274,8 @@ export default function DashboardPage() {
               </div>
             </div>
           </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -1164,11 +1326,34 @@ export default function DashboardPage() {
               </button>
             </div>
 
-            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '16px' }}>
-              Tài khoản Admin: <code>admin</code> / <code>admin@fintech2026</code> (Toàn quyền).
-              <br />
-              Tài khoản User test BOLA: <code>user</code> / <code>user@fintech2026</code> (Phân quyền thường).
-            </p>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '14px' }}>
+              <div style={{ display: 'flex', gap: '8px', marginBottom: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginUsername('admin');
+                    setLoginPassword('admin@fintech2026');
+                  }}
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.72rem', padding: '5px 10px' }}
+                >
+                  Chọn nhanh: ADMIN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginUsername('user');
+                    setLoginPassword('user@fintech2026');
+                  }}
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.72rem', padding: '5px 10px' }}
+                >
+                  Chọn nhanh: USER (Test BOLA)
+                </button>
+              </div>
+              <div>Tài khoản Admin: <code>admin</code> / <code>admin@fintech2026</code> (Toàn quyền SOC).</div>
+              <div>Tài khoản User: <code>user</code> / <code>user@fintech2026</code> (Chỉ xem lãi suất).</div>
+            </div>
 
             {loginError && (
               <div
