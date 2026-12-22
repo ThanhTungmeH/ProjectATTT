@@ -79,7 +79,7 @@ export class SecurityGuard implements CanActivate {
 
       await this.databaseService.saveAlert(alert);
       this.alertGateway.broadcastSecurityAlert(alert);
-      await this.mailService.sendSecurityAlert(alert);
+      void this.mailService.sendSecurityAlert(alert).catch(() => {});
 
       // Tự động làm sạch dữ liệu trước khi xử lý tiếp
       request.body = sanitizePayload(body);
@@ -104,7 +104,7 @@ export class SecurityGuard implements CanActivate {
 
       await this.databaseService.saveAlert(alert);
       this.alertGateway.broadcastSecurityAlert(alert);
-      await this.mailService.sendSecurityAlert(alert);
+      void this.mailService.sendSecurityAlert(alert).catch(() => {});
 
       throw new HttpException(
         {
@@ -135,7 +135,7 @@ export class SecurityGuard implements CanActivate {
 
       await this.databaseService.saveAlert(alert);
       this.alertGateway.broadcastSecurityAlert(alert);
-      await this.mailService.sendSecurityAlert(alert);
+      void this.mailService.sendSecurityAlert(alert).catch(() => {});
 
       throw new HttpException(
         {
@@ -160,7 +160,7 @@ export class SecurityGuard implements CanActivate {
       };
       await this.databaseService.saveAlert(alert);
       this.alertGateway.broadcastSecurityAlert(alert);
-      await this.mailService.sendSecurityAlert(alert);
+      void this.mailService.sendSecurityAlert(alert).catch(() => {});
 
       throw new HttpException(
         {
@@ -198,7 +198,7 @@ export class SecurityGuard implements CanActivate {
 
       await this.databaseService.saveAlert(alert);
       this.alertGateway.broadcastSecurityAlert(alert);
-      await this.mailService.sendSecurityAlert(alert);
+      void this.mailService.sendSecurityAlert(alert).catch(() => {});
 
       throw new HttpException(
         {

@@ -25,7 +25,8 @@ export interface SecurityAlertPayload {
 
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: true,
+    credentials: true,
   },
 })
 export class AlertGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -58,6 +59,15 @@ export class AlertGateway implements OnGatewayConnection, OnGatewayDisconnect {
   broadcastRateUpdate(data: any) {
     if (this.server) {
       this.server.emit('rates_updated', data);
+    }
+  }
+
+  /**
+   * Đồng bộ trạng thái bảo mật Phase 1 <-> Phase 3 real-time tới tất cả Dashboard
+   */
+  broadcastSecurityStatus(enforced: boolean) {
+    if (this.server) {
+      this.server.emit('security_status_changed', { enforced });
     }
   }
 }

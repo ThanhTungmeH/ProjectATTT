@@ -68,7 +68,7 @@ export class RateLimitGuard implements CanActivate {
 
         await this.databaseService.saveAlert(alert);
         this.alertGateway.broadcastSecurityAlert(alert);
-        await this.mailService.sendSecurityAlert(alert);
+        void this.mailService.sendSecurityAlert(alert).catch(() => {});
       }
 
       throw new HttpException(

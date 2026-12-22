@@ -27,12 +27,18 @@ const securityHeaders = [
   },
   {
     key: "Content-Security-Policy",
-    value: `default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' http://localhost:3001 ws://localhost:3001 http://192.168.1.180:3001 ws://192.168.1.180:3001 ws: wss:; frame-ancestors 'none';`,
+    value: `default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' http: https: ws: wss:; frame-ancestors 'none';`,
   },
 ];
 
 const nextConfig: NextConfig = {
-  allowedDevOrigins: ["192.168.1.180"],
+  allowedDevOrigins: [
+    "172.16.0.197",
+    "172.16.0.181",
+    "26.42.189.136",
+    "192.168.56.1",
+    "192.168.1.180",
+  ],
   async headers() {
     return [
       {

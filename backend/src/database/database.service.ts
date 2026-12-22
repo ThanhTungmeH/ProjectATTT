@@ -148,9 +148,21 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // In-Memory Fallback
+    // In-Memory Fallback: giữ lại các bản ghi gần nhất + 1 bản ghi đại diện mỗi ngày lịch sử
     this.memoryHistory.unshift(record);
-    if (this.memoryHistory.length > 50) this.memoryHistory.pop();
+    if (this.memoryHistory.length > 80) {
+      const recent = this.memoryHistory.slice(0, 50);
+      const seenDays = new Set(recent.map((r) => r.syncedAt.slice(0, 10)));
+      const olderByDay: SyncRecord[] = [];
+      for (const r of this.memoryHistory.slice(50)) {
+        const dayKey = r.syncedAt.slice(0, 10);
+        if (!seenDays.has(dayKey)) {
+          seenDays.add(dayKey);
+          olderByDay.push(r);
+        }
+      }
+      this.memoryHistory = [...recent, ...olderByDay];
+    }
   }
 
   /**
@@ -160,10 +172,25 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     if (this.isConnected && this.pool) {
       try {
         const res = await this.pool.query(
-          `SELECT id, synced_at as "syncedAt", source, currency, is_tampered as "isTampered"
-           FROM sync_records
-           ORDER BY synced_at DESC
-           LIMIT $1`,
+          `WITH latest_per_day AS (
+             SELECT DISTINCT ON (DATE(synced_at AT TIME ZONE 'Asia/Ho_Chi_Minh'))
+               id, synced_at, source, currency, is_tampered
+             FROM sync_records
+             ORDER BY DATE(synced_at AT TIME ZONE 'Asia/Ho_Chi_Minh') DESC, synced_at DESC
+           ),
+           recent_rows AS (
+             SELECT id, synced_at, source, currency, is_tampered
+             FROM sync_records
+             ORDER BY synced_at DESC
+             LIMIT $1
+           )
+           SELECT id, synced_at as "syncedAt", source, currency, is_tampered as "isTampered"
+           FROM (
+             SELECT * FROM latest_per_day
+             UNION
+             SELECT * FROM recent_rows
+           ) combined
+           ORDER BY synced_at DESC`,
           [limit],
         );
 

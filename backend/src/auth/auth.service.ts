@@ -3,6 +3,9 @@ import jwt from 'jsonwebtoken';
 import { randomUUID } from 'crypto';
 import { RedisService } from '../redis/redis.service.js';
 import { SecurityGuard } from '../security/security.guard.js';
+import { AlertGateway } from '../gateway/alert.gateway.js';
+import { DatabaseService } from '../database/database.service.js';
+import { MailService } from '../mail/mail.service.js';
 
 const jwtLib: any = (jwt as any)?.default || jwt;
 
@@ -18,7 +21,12 @@ export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private readonly jwtSecret = process.env.JWT_SECRET || 'super_secret_admin_jwt_key_2026';
 
-  constructor(private readonly redisService: RedisService) {}
+  constructor(
+    private readonly redisService: RedisService,
+    private readonly alertGateway: AlertGateway,
+    private readonly databaseService: DatabaseService,
+    private readonly mailService: MailService,
+  ) {}
 
   login(usernameInput: string, passwordInput: string) {
     let role: 'ADMIN' | 'USER' | null = null;
@@ -100,7 +108,7 @@ export class AuthService {
   /**
    * Cập nhật thông tin tài khoản (Điểm thử nghiệm lỗ hổng BOLA / BFLA)
    */
-  async updateProfile(currentUser: any, updateData: any) {
+  async updateProfile(currentUser: any, updateData: any, clientIp = 'unknown') {
     const targetUserId = updateData.user_id || currentUser.sub;
     const requestedRole = updateData.role;
     const enforce = SecurityGuard.getSecurityEnforced();
@@ -117,9 +125,28 @@ export class AuthService {
       };
     }
 
-    // PHASE 3: ACTIVE DEFENSE IN DEPTH (RBAC chặt chẽ)
+    // PHASE 3: ACTIVE DEFENSE IN DEPTH (RBAC chặt chẽ + ghi nhật ký & cảnh báo SOC real-time)
     // 1. Kiểm tra BOLA: Người dùng thường không được sửa tài khoản người khác
     if (currentUser.role !== 'ADMIN' && targetUserId !== currentUser.sub) {
+      const alert = {
+        id: `alt_${Date.now()}_${Math.random().toString(36).substring(7)}`,
+        type: 'BOLA_BFLA_ESCALATION' as const,
+        severity: 'CRITICAL' as const,
+        message: `PHÁT HIỆN TẤN CÔNG BOLA! Tài khoản [${currentUser.username}] (${currentUser.role}) cố sửa hồ sơ của [${targetUserId}].`,
+        details: {
+          attemptedUser: currentUser.username,
+          userRole: currentUser.role,
+          targetUserId,
+          requestedRole: requestedRole || currentUser.role,
+          path: '/api/auth/profile',
+          clientIp,
+        },
+        timestamp: new Date().toISOString(),
+      };
+      await this.databaseService.saveAlert(alert);
+      this.alertGateway.broadcastSecurityAlert(alert);
+      void this.mailService.sendSecurityAlert(alert).catch(() => {});
+
       throw new ForbiddenException({
         statusCode: 403,
         error: 'Forbidden (BOLA Defense)',
@@ -130,6 +157,25 @@ export class AuthService {
 
     // 2. Kiểm tra BFLA: Người dùng thường tuyệt đối không được tự nâng role
     if (requestedRole && requestedRole !== currentUser.role && currentUser.role !== 'ADMIN') {
+      const alert = {
+        id: `alt_${Date.now()}_${Math.random().toString(36).substring(7)}`,
+        type: 'BOLA_BFLA_ESCALATION' as const,
+        severity: 'CRITICAL' as const,
+        message: `PHÁT HIỆN TẤN CÔNG BFLA LEO THANG ĐẶC QUYỀN! Tài khoản [${currentUser.username}] cố tự nâng quyền lên [${requestedRole}].`,
+        details: {
+          attemptedUser: currentUser.username,
+          userRole: currentUser.role,
+          targetUserId,
+          requestedRole,
+          path: '/api/auth/profile',
+          clientIp,
+        },
+        timestamp: new Date().toISOString(),
+      };
+      await this.databaseService.saveAlert(alert);
+      this.alertGateway.broadcastSecurityAlert(alert);
+      void this.mailService.sendSecurityAlert(alert).catch(() => {});
+
       throw new ForbiddenException({
         statusCode: 403,
         error: 'Forbidden (BFLA Defense)',

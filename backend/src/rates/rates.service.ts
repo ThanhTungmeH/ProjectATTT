@@ -310,6 +310,7 @@ export class RatesService implements OnModuleInit {
 
   setSecurityStatus(status: boolean): { enforced: boolean } {
     SecurityGuard.setSecurityEnforced(status);
+    this.alertGateway.broadcastSecurityStatus(status);
     this.logger.log(`[SECURITY MODE TOGGLED] Chế độ bảo mật chuyển sang: ${status ? 'BẬT (PHASE 3)' : 'TẮT (PHASE 1)'}`);
     return { enforced: status };
   }

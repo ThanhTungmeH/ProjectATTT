@@ -86,7 +86,7 @@ export class AuthController {
   @Patch('profile')
   @UseGuards(AuthGuard)
   async updateProfile(@Req() req: any, @Body() body: any) {
-    const result = await this.authService.updateProfile(req.user, body);
+    const result = await this.authService.updateProfile(req.user, body, req.ip);
     return result;
   }
 }

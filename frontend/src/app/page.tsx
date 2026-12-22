@@ -72,10 +72,13 @@ const FULL_TENORS: { code: string; term: string; fallbackRate: number }[] = [
 ];
 
 function getBackendUrl(): string {
+  if (process.env.NEXT_PUBLIC_BACKEND_URL) {
+    return process.env.NEXT_PUBLIC_BACKEND_URL;
+  }
   if (typeof window !== 'undefined' && window.location.hostname) {
     return `${window.location.protocol}//${window.location.hostname}:3001`;
   }
-  return process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:3001';
+  return 'http://localhost:3001';
 }
 
 export default function DashboardPage() {
@@ -171,12 +174,26 @@ export default function DashboardPage() {
 
     const socket: Socket = io(activeUrl, {
       transports: ['websocket', 'polling'],
-      reconnectionAttempts: 10,
-      reconnectionDelay: 2000,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1500,
     });
 
     socket.on('connect', () => {
       setWsConnected(true);
+      // Đồng bộ lại nhật ký cảnh báo & trạng thái an ninh mỗi khi kết nối/kết nối lại
+      fetch(`${activeUrl}/api/rates/alerts`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.data) setAlerts(d.data);
+        })
+        .catch(() => {});
+      fetch(`${activeUrl}/api/rates/security-status`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.data) setIsSecurityEnforced(d.data.enforced);
+        })
+        .catch(() => {});
     });
 
     socket.on('disconnect', () => {
@@ -185,11 +202,32 @@ export default function DashboardPage() {
 
     socket.on('rates_updated', (record: SyncRecord) => {
       setLatestRecord(record);
-      setHistory((prev) => [record, ...prev.slice(0, 49)]);
+      setHistory((prev) => {
+        const next = [record, ...prev.filter((r) => r.id !== record.id)];
+        if (next.length <= 60) return next;
+        // Giữ 50 bản ghi realtime gần nhất + giữ lại 1 bản ghi đại diện cho mỗi ngày lịch sử cũ (01/12 -> 17/12)
+        const recent = next.slice(0, 50);
+        const seenDays = new Set(recent.map((r) => r.syncedAt.slice(0, 10)));
+        const olderByDay: SyncRecord[] = [];
+        for (const item of next.slice(50)) {
+          const dayKey = item.syncedAt.slice(0, 10);
+          if (!seenDays.has(dayKey)) {
+            seenDays.add(dayKey);
+            olderByDay.push(item);
+          }
+        }
+        return [...recent, ...olderByDay];
+      });
     });
 
     socket.on('security_alert', (alert: SecurityAlert) => {
-      setAlerts((prev) => [alert, ...prev]);
+      setAlerts((prev) => (prev.some((a) => a.id === alert.id) ? prev : [alert, ...prev]));
+    });
+
+    socket.on('security_status_changed', (payload: { enforced: boolean }) => {
+      if (typeof payload?.enforced === 'boolean') {
+        setIsSecurityEnforced(payload.enforced);
+      }
     });
 
     return () => {
@@ -410,12 +448,12 @@ export default function DashboardPage() {
 
           {/* Webmail Inbox Link (Mailpit) */}
           <a
-            href="http://localhost:8025"
+            href={backendUrl.replace(':3001', ':8025')}
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-secondary"
             style={{ display: 'flex', alignItems: 'center', gap: '6px', textDecoration: 'none' }}
-            title="Mở hòm thư Webmail giám sát an ninh (Mailpit: http://localhost:8025)"
+            title={`Mở hòm thư Webmail giám sát an ninh (Mailpit: ${backendUrl.replace(':3001', ':8025')})`}
           >
             <Mail size={15} color="var(--accent-cyan)" /> Hòm Thư SOC
           </a>
