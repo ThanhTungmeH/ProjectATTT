@@ -3,13 +3,24 @@ Module Crawler: Thu thập dữ liệu lãi suất & doanh số liên ngân hàn
 Nguồn chính thức: https://sbv.gov.vn/vi/lãi-suất1 (Liferay Headless Delivery API)
 Có bộ đệm dữ liệu thật tháng 12/2026 làm fallback nếu mất kết nối tới sbv.gov.vn.
 """
+import os
 import re
+import json
+import time
 import random
 import datetime
 import requests
 
 SBV_PAGE_URL = "https://sbv.gov.vn/vi/l%C3%A3i-su%E1%BA%A5t-th%E1%BB%8B-tr%C6%B0%E1%BB%9Dng-li%C3%AAn-ng%C3%A2n-h%C3%A0ng"
-SBV_API_URL = "https://sbv.gov.vn/o/headless-delivery/v1.0/content-structures/3450260/structured-contents?pageSize=100&sort=datePublished:desc"
+SBV_API_URL = "https://sbv.gov.vn/o/headless-delivery/v1.0/content-structures/3450260/structured-contents?pageSize=25&sort=datePublished:desc"
+
+# Cache 5 phút (300 giây) để tránh spam sbv.gov.vn mỗi 10 giây khiến WAF của SBV chặn IP
+SBV_CACHE_TTL_SECONDS = int(os.getenv("SBV_CACHE_TTL_SECONDS", "300"))
+SBV_DISK_CACHE_FILE = os.path.join(os.path.dirname(__file__), ".sbv_cache.json")
+
+_cached_days: list | None = None
+_last_fetch_ts: float = 0.0
+_sbv_session: requests.Session | None = None
 
 TERM_TO_CODE = {
     "qua đêm": "ON",
@@ -194,22 +205,55 @@ def _parse_vn_num(val) -> float:
         return 0.0
 
 
-def fetch_sbv_december_2026() -> list:
+def _load_disk_cache() -> list | None:
+    try:
+        if os.path.exists(SBV_DISK_CACHE_FILE):
+            with open(SBV_DISK_CACHE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list) and len(data) > 0:
+                return data
+    except Exception:
+        pass
+    return None
+
+
+def _save_disk_cache(days: list) -> None:
+    try:
+        with open(SBV_DISK_CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(days, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def fetch_sbv_december_2026(force_refresh: bool = False) -> list:
     """
     Cào toàn bộ dữ liệu lãi suất & doanh số liên ngân hàng THẬT của tháng 12/2026 từ sbv.gov.vn.
-    Trả về danh sách các ngày theo thứ tự thời gian tăng dần.
+    Có cơ chế Cache (mặc định 5 phút) + lưu file cache cục bộ để không spam sbv.gov.vn gây bị WAF chặn.
     """
+    global _cached_days, _last_fetch_ts, _sbv_session
+
+    now_ts = time.time()
+    if not force_refresh and _cached_days and (now_ts - _last_fetch_ts) < SBV_CACHE_TTL_SECONDS:
+        return _cached_days
+
     vn_tz = datetime.timedelta(hours=7)
     try:
-        sess = requests.Session()
-        sess.headers.update({
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
-        })
-        r0 = sess.get(SBV_PAGE_URL, timeout=12)
+        if _sbv_session is None:
+            _sbv_session = requests.Session()
+            # Không đi qua HTTP_PROXY (mitmproxy của hacker) khi cào nguồn ngoài SBV
+            _sbv_session.trust_env = False
+            _sbv_session.headers.update({
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "Accept": "application/json, text/html, */*;q=0.8",
+                "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+                "Referer": SBV_PAGE_URL,
+            })
+
+        r0 = _sbv_session.get(SBV_PAGE_URL, timeout=6)
         m = re.search(r'Liferay\.authToken\s*=\s*[\'"]([^\'"]+)[\'"]', r0.text)
         headers = {"x-csrf-token": m.group(1)} if m else {}
 
-        r = sess.get(SBV_API_URL, headers=headers, timeout=12)
+        r = _sbv_session.get(SBV_API_URL, headers=headers, timeout=6)
         if r.status_code == 200:
             items = r.json().get("items", [])
             parsed_days = []
@@ -249,10 +293,26 @@ def fetch_sbv_december_2026() -> list:
                         })
             if parsed_days:
                 parsed_days.sort(key=lambda x: x["date_vn"])
+                _cached_days = parsed_days
+                _last_fetch_ts = now_ts
+                _save_disk_cache(parsed_days)
                 return parsed_days
     except Exception:
         pass
 
+    # Nếu SBV tạm chặn / mất mạng: ưu tiên dùng cache đã cào thành công gần nhất trước khi lùi về fallback cứng
+    if _cached_days:
+        _last_fetch_ts = now_ts - SBV_CACHE_TTL_SECONDS + 60  # Thử lại sau 60s
+        return _cached_days
+
+    disk_days = _load_disk_cache()
+    if disk_days:
+        _cached_days = disk_days
+        _last_fetch_ts = now_ts - SBV_CACHE_TTL_SECONDS + 60
+        return disk_days
+
+    _cached_days = REAL_SBV_DEC_2026_FALLBACK
+    _last_fetch_ts = now_ts - SBV_CACHE_TTL_SECONDS + 60  # Cooldown 60s trước khi thử lại SBV
     return REAL_SBV_DEC_2026_FALLBACK
 
 

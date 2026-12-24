@@ -38,5 +38,6 @@ Thumbs.db
 
 # Database & Cache
 redis-data/
+.sbv_cache.json
 *.sqlite
 *.db
